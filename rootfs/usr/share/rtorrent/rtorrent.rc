@@ -1,0 +1,60 @@
+# rTorrent 0.16.29 configuration (compiled from the upstream GitHub release).
+# @DIR@, @SESSION@ and @PORT@ are rewritten by the entrypoint before rtorrent
+# starts; change env vars instead of this file at runtime.
+
+# Where downloaded data lands.
+directory = @DIR@
+
+# Session state: resume data, lock file. Kept on persistent storage.
+session.path.set = @SESSION@
+
+# SCGI endpoint for the web UI. Unix socket only — nothing listens on TCP, so
+# the RPC surface is unreachable from the container's network stack entirely.
+# nginx is the only door in, and it proxies /RPC2 through ruTorrent's filtered
+# rpc2.php. The entrypoint chowns the socket to www-data for php-fpm.
+network.scgi.open_local = /run/rtorrent/scgi.sock
+
+# TCP listen range, published by the container's -p 49160-49161.
+network.listen.port.range.set = 49160-49161
+network.listen.port.random.set = no
+
+# DHT rides on the second published port (UDP 49161).
+dht.mode.set = on
+dht.override_port.set = 49161
+
+# Verify pieces on completion.
+pieces.hash.on_completion.set = yes
+
+# Announce the BitTorrent Extension Protocol to peers.
+protocol.pex.set = yes
+
+# Group-writable data files (umask 002).
+session.umask.set = 002
+
+# Auto-load any torrent dropped into the watch folder. load.start records paths
+# in the file status cache, so each new or modified .torrent is loaded once;
+# a half-copied file fails to parse and is retried on the next pass after its
+# mtime changes. Torrents start via the autostart hook below, not here.
+schedule = watch_start, 10, 10, "load.start=@DIR@/watch/*.torrent"
+
+# Pause everything if the disk is nearly full.
+schedule = low_diskspace,5,60,close_low_diskspace=500M
+
+# Connection limits.
+throttle.max_uploads.global.set = 60
+throttle.max_downloads.global.set = 120
+
+# Engine log to stdout-adjacent file for diagnostics (rotate is manual).
+log.open_file = "log", @SESSION@/rtorrent.log
+log.add_output = "errors", "log"
+log.add_output = "events", "log"
+log.add_output = "torrent_events", "log"
+log.add_output = "rpc_events", "log"
+
+# Start every newly added torrent (watch folder, UI adds, RPC loads) once its
+# initial hash check completes; session restores keep their persisted state
+# because this hook only fires for new downloads. The key sorts last on
+# purpose: ruTorrent's retrackers plugin hooks the same event and stops new
+# downloads unless the UI pre-set its skip flag, so this must run after it to
+# re-start watch-folder and RPC adds.
+method.set_key = event.download.inserted_new, zautostart, "d.start="
